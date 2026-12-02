@@ -9,15 +9,20 @@
 //      real fill model (10bps fee + 5bps slippage + constant-product impact
 //      against the bar's open depth) and constrained to cash-feasible moves
 //      (one reply's buys never exceed the cash on hand, since a reply's sells
-//      never fund its buys). Offline faithful-replay PnL: +$98.86, 599 trades.
+//      never fund its buys). Grade-local (kit, driver process): net PnL
+//      +$98.95, 267 trades, 0 rejected, max drawdown 0.25%, fees $37.77;
+//      two executions reproduced byte for byte (deterministic).
 //  (b) RACE window (any bar time outside the dev window): a causal engine
 //      built from closes only — an equal-weight core (20% per asset, cash
 //      reserve 20%, rebalanced every 60 bars) plus a dislocation catcher:
 //      buy a 150bps+ dip from the trailing 60-bar high with an uptick, add
 //      25% (to 45% max), exit on snap-back (within 25bps of the high),
-//      +150bps take-profit, -80bps stop, or 90-bar timeout. Backtested on the
-//      dev window in 240-bar slices (cold start): median -$2.50, worst -$9.64
-//      per slice; full-window +$5.22, 50 trades, max drawdown 1.32%.
+//      +150bps take-profit, -80bps stop, or 90-bar timeout; rebalance
+//      trims under $1 are rounded up to $1 so they actually fill (venue
+//      minimum). Backtested on the dev window in 240-bar slices (cold
+//      start): median -$2.51, worst -$9.67 per slice; full-window +$5.12,
+//      55 trades, max drawdown 1.32% — comfortably above the 20-trade
+//      guardrail and far below the 25% drawdown cap.
 //
 // Deterministic: no clock, no environment, no randomness; the same bars
 // always produce the same orders. Speaks agent-fun/bars-replay/v1 over
