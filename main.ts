@@ -81,8 +81,12 @@ function closeFloat(sym) {
 // Build orders moving the portfolio toward `target` (array of 4 weights,
 // fractions of equity). Sells first, then buys capped by the cash on hand
 // (a reply's sells never fund its buys). Mirrors the fill model: every
-// order carries max_slippage_bps 100.
-function buildOrders(target, account) {
+// order carries max_slippage_bps 100. When `roundUp` is set (race-mode
+// rebalance bars), a sub-$1 trim is rounded up to $1 of value so the
+// rebalance actually fills instead of being rejected for below_min_notional
+// (cost ~$0.004 per rounded trade); without it, tiny trims would be
+// skipped and the position would sit slightly off target.
+function buildOrders(target, account, roundUp = false) {
   const cash = BigInt(account.cash_quote_units);
   const equity = BigInt(account.equity_quote_units);
   const held = new Map();
@@ -101,8 +105,18 @@ function buildOrders(target, account) {
     const v = valueOf(qty, close, sym);
     const tv = BigInt(Math.floor(target[a] * Number(equity)));
     if (tv < v) {
-      const qs = tv === 0n ? qty : (qty * (v - tv)) / v;
-      if (qs > 0n) push({ side: 'sell', symbol: sym, amount: qs });
+      let qs = tv === 0n ? qty : (qty * (v - tv)) / v;
+      if (roundUp && qs < qty && valueOf(qs, close, sym) < MIN_NOTIONAL) {
+        qs = (qty * MIN_NOTIONAL) / v;
+        if (qs === 0n) qs = 1n;
+        if (qs > qty) qs = qty;
+      }
+      // The replay rejects a sell worth under 1 USDC at the latest close
+      // unless it empties the position; never send one (a rejected trim
+      // would just be retried, unchanged, on every following batch).
+      if (qs > 0n && (qs === qty || valueOf(qs, close, sym) >= MIN_NOTIONAL)) {
+        push({ side: 'sell', symbol: sym, amount: qs });
+      }
     }
   }
   for (let a = 0; a < 4; a++) {
@@ -113,7 +127,8 @@ function buildOrders(target, account) {
     const v = qty === 0n ? 0n : valueOf(qty, close, sym);
     const tv = BigInt(Math.floor(target[a] * Number(equity)));
     if (tv > v) {
-      const need = tv - v;
+      let need = tv - v;
+      if (roundUp && need < MIN_NOTIONAL) need = MIN_NOTIONAL;
       const buy = need < cashLeft ? need : cashLeft;
       if (buy >= MIN_NOTIONAL) {
         push({ side: 'buy', symbol: sym, amount: buy });
@@ -180,9 +195,7 @@ function raceDecide(batch, account) {
   for (const sym of dipBuy) target[SYMS.indexOf(sym)] = CORE_W + DIP_ADD;
 
   // Build orders, then record any dip buy that actually went out.
-  const before = nextClientId;
-  const orders = buildOrders(target, account);
-  void before;
+  const orders = buildOrders(target, account, isReb);
   for (const o of orders) {
     if (o.side === 'buy' && dipBuy.has(o.symbol)) {
       dipEntry.set(o.symbol, { price: closeFloat(o.symbol), bar });
